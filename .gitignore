@@ -1,0 +1,14 @@
+# The real server config holds your LLM api key. NEVER commit it.
+server/data/.config.yaml
+server/data/
+*.log
+
+# Local secrets / env
+.env
+*.env
+
+# Build + OS cruft
+build/
+sdkconfig
+sdkconfig.old
+.DS_Store

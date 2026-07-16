@@ -1,0 +1,174 @@
+# ============================================================================
+# xiaozhi-esp32-server  data/.config.yaml   (SERVER-ONLY, FILE MODE)
+# ============================================================================
+# Copy this file to data/.config.yaml and fill in the placeholders. The real
+# file holds your LLM api key, so it is gitignored and must NEVER be committed.
+#
+# Upstream schema (every key below is faithful to):
+#   https://github.com/xinnan-tech/xiaozhi-esp32-server/blob/main/main/xiaozhi-server/config.yaml
+#
+# HOW OVERRIDE WORKS (config/config_loader.py):
+#   The image ships /opt/xiaozhi-esp32-server/config.yaml with every provider.
+#   The loader deep-merges data/.config.yaml ON TOP of it (custom wins). So this
+#   file only needs the keys you change; unset keys fall back to the packaged one.
+#
+# FILE MODE vs CONSOLE MODE (config_loader.load_config):
+#   The loader switches to the Java console ONLY if this file has a
+#   `manager-api:` block with a `url`. This pack runs SERVER-ONLY (no MySQL, no
+#   Redis, no Java), so we OMIT `manager-api:` and this file is the single source
+#   of truth.
+#
+# SECRETS: the loader uses plain yaml.safe_load (no ${ENV} interpolation), so the
+#   key must be a literal string. That is exactly why the real file is gitignored.
+# ============================================================================
+
+# ----------------------------------------------------------------------------
+# Server runtime
+# ----------------------------------------------------------------------------
+server:
+  ip: 0.0.0.0
+  port: 8000
+  # http port: serves the single-deployment OTA endpoint and the vision endpoint.
+  http_port: 8003
+  # OTA hands this websocket address to the device. Docker cannot guess it, so
+  # pin your server's LAN address (path must end /xiaozhi/v1/).
+  websocket: ws://YOUR_SERVER_IP:8000/xiaozhi/v1/
+  # Vision endpoint. AIPI Lite has no camera; set to the LAN address for
+  # correctness only, it is never called.
+  vision_explain: http://YOUR_SERVER_IP:8003/mcp/vision/explain
+  # Your UTC offset. Example: US Central is -5 during CDT, -6 during CST.
+  timezone_offset: -5
+  auth:
+    # LAN-only voice path. Turn on and allowlist the device MAC once you know it.
+    # Keep false for bench testing.
+    enabled: false
+    allowed_devices:
+      - "11:22:33:44:55:66"
+  mqtt_gateway: null
+  mqtt_signature_key: null
+  udp_gateway: null
+
+log:
+  log_format: "<green>{time:YYMMDD HH:mm:ss}</green>[{version}_{selected_module}][<light-blue>{extra[tag]}</light-blue>]-<level>{level}</level>-<light-green>{message}</light-green>"
+  log_format_file: "{time:YYYY-MM-DD HH:mm:ss} - {version}_{selected_module} - {name} - {level} - {extra[tag]} - {message}"
+  log_level: INFO
+  log_dir: tmp
+  log_file: "server.log"
+  data_dir: data
+
+# Housekeeping scalars (upstream defaults, safe to keep)
+delete_audio: true
+close_connection_no_voice_time: 120
+tts_timeout: 10
+enable_wakeup_words_response_cache: true
+
+# ----------------------------------------------------------------------------
+# System persona. The packaged default is a Chinese-language persona; override it
+# with a short English assistant prompt for household use.
+# ----------------------------------------------------------------------------
+prompt: |
+  You are a helpful, friendly home voice assistant. Always reply in English, never in Chinese.
+  Keep spoken replies short and natural, usually one or two sentences. Answer
+  plainly. If you are unsure, say so briefly rather than guessing at length.
+
+# ----------------------------------------------------------------------------
+# NO manager-api block is present, so the server runs in FILE MODE (this file is
+# authoritative). Do NOT add a `manager-api:` block unless you intend to run the
+# full Java console + MySQL (which this server-only pack deliberately omits).
+# ----------------------------------------------------------------------------
+
+# ----------------------------------------------------------------------------
+# Module selection. Each string must match a provider key under its section below
+# (or in the packaged config.yaml). Fully-local pipeline except the LLM, which
+# goes to your own box. EdgeTTS is deliberately NOT selected (it silently posts
+# text to Microsoft).
+# ----------------------------------------------------------------------------
+selected_module:
+  VAD: SileroVAD
+  ASR: SherpaASR
+  LLM: LocalLLM
+  # VLLM = on-device-vision path; AIPI Lite has no camera. Left at the packaged
+  # default so nothing references a missing key; it is never invoked.
+  VLLM: ChatGLMVLLM
+  TTS: OpenAITTS
+  Memory: nomem           # no persistence, no cloud
+  Intent: nointent        # model-agnostic. nointent drops the music/volume/exit
+                          # intents entirely and just talks, which is the most
+                          # reliable English behavior. Switch to function_call
+                          # only if your served model is tool-capable AND you have
+                          # translated the intent schemas to English.
+
+# ----------------------------------------------------------------------------
+# VAD: Silero (local, CPU). Model auto-fetched into models/snakers4_silero-vad on
+# first run (needs egress once). Pre-place it for a fully offline host.
+# ----------------------------------------------------------------------------
+VAD:
+  SileroVAD:
+    type: silero
+    threshold: 0.5
+    threshold_low: 0.3
+    model_dir: models/snakers4_silero-vad
+    min_silence_duration_ms: 200
+
+# ----------------------------------------------------------------------------
+# ASR: Sherpa-ONNX SenseVoice (local, CPU, int8). Verified against
+#   core/providers/asr/sherpa_onnx_local.py :
+#   - reads keys: model_dir, output_dir, model_type (default sense_voice)
+#   - REQUIRES two files in model_dir: model.int8.onnx AND tokens.txt
+#   - if missing, auto-downloads them from ModelScope (needs egress once)
+#   - sense_voice supports en, zh, ja, ko, yue (good for English), use_itn=True
+# This is the low-power model; a modest CPU handles it easily.
+# ----------------------------------------------------------------------------
+ASR:
+  SherpaASR:
+    type: sherpa_onnx_local
+    model_dir: models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
+    output_dir: tmp/
+    model_type: sense_voice
+
+# ----------------------------------------------------------------------------
+# LLM: the only non-local call. Point it at your own OpenAI-compatible endpoint
+# (vLLM, Ollama, llama.cpp server, LM Studio, etc.).
+# ----------------------------------------------------------------------------
+LLM:
+  # type openai builds openai.OpenAI(api_key, base_url); base_url MUST include
+  # /v1. vLLM requires a real key (401 without one). Confirm the served model id:
+  #   curl -H "Authorization: Bearer <key>" http://YOUR_LLM_HOST:8000/v1/models
+  LocalLLM:
+    type: openai
+    base_url: http://YOUR_LLM_HOST:8000/v1
+    model_name: YOUR_MODEL_ID   # a chat/instruct model sounds better than a coder model
+    api_key: YOUR_LLM_API_KEY
+    temperature: 0.7
+    max_tokens: 500             # keep short; TTS latency scales with reply length
+  # Ollama alternative (no key needed for a default Ollama build):
+  # LocalOllama:
+  #   type: openai
+  #   base_url: http://YOUR_LLM_HOST:11434/v1
+  #   model_name: gemma3:27b
+  #   api_key: ollama
+  #   temperature: 0.7
+  #   max_tokens: 500
+
+# ----------------------------------------------------------------------------
+# TTS: OpenAITTS pointed at the LOCAL openedai-speech container (Piper, CPU),
+# reachable in-network at http://openedai-speech:8000. Verified against
+#   core/providers/tts/openai.py :
+#   - reads keys: api_key, api_url (FULL endpoint, NOT a base_url), model, voice,
+#     speed, and `format` (default "wav"). The provider sends `format` as the
+#     OpenAI `response_format` field. api_url must end in /v1/audio/speech.
+#   - openedai IGNORES the Authorization key, but the request always sends one, so
+#     any non-empty string is fine.
+# Voice map (openedai default): alloy = en_US libritts. Alternatives: fable
+# (British male), nova / shimmer (female). model tts-1 = Piper.
+# ----------------------------------------------------------------------------
+TTS:
+  OpenAITTS:
+    type: openai
+    api_key: sk-not-used
+    api_url: http://openedai-speech:8000/v1/audio/speech
+    model: tts-1
+    voice: alloy
+    format: wav      # sent as response_format; wav is lossless and safe to re-encode
+    speed: 1
+    output_dir: tmp/

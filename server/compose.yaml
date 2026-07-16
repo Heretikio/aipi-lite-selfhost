@@ -1,0 +1,47 @@
+# xiaozhi-esp32-server, server-only voice backend for a self-hosted AIPI Lite.
+#
+# Pipeline: SileroVAD + SherpaASR (both local, CPU) -> your own LLM (OpenAI-
+# compatible) -> openedai-speech (Piper TTS, local, CPU). No MySQL, no Redis, no
+# Java console.
+#
+# Config source of truth is ./data/.config.yaml (FILE MODE). Copy
+# .config.yaml.example to ./data/.config.yaml and fill in the placeholders. The
+# real file holds your LLM key and is gitignored.
+#
+#   docker compose up -d
+#
+# Ports 8000/8003 are the LAN device path. Keep them on your LAN; do NOT expose
+# them to the public internet.
+
+services:
+  xiaozhi-server:
+    image: ghcr.io/xinnan-tech/xiaozhi-esp32-server:server_0.6.2
+    container_name: xiaozhi-esp32-server
+    restart: unless-stopped
+    mem_limit: 3g              # the voice stack can spike; cap it so it cannot starve the host
+    depends_on:
+      - openedai-speech
+    security_opt:
+      - seccomp:unconfined     # upstream requirement for some local model ops
+    environment:
+      TZ: Etc/UTC              # set to your timezone, e.g. America/Chicago
+    ports:
+      - "8000:8000"            # voice websocket (LAN device path)
+      - "8003:8003"            # single-deploy OTA + vision HTTP (LAN device path)
+    volumes:
+      - ./data:/opt/xiaozhi-esp32-server/data
+      - xiaozhi-models:/opt/xiaozhi-esp32-server/models
+
+  # Local OpenAI-compatible TTS (Piper, CPU). No host port: xiaozhi reaches it
+  # in-network at http://openedai-speech:8000. First boot pulls the Piper voices.
+  openedai-speech:
+    image: ghcr.io/matatonic/openedai-speech-min:0.18.2
+    container_name: openedai-speech
+    restart: unless-stopped
+    mem_limit: 1g              # Piper is light (~300-500MB)
+    volumes:
+      - openedai-voices:/app/voices
+
+volumes:
+  xiaozhi-models:
+  openedai-voices:
